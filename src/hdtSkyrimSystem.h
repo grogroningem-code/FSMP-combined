@@ -15,6 +15,16 @@ namespace hdt
 {
 	enum class LiveProfileKind { None, GT, ThreeBA };
 
+	enum FrameType
+	{
+		FrameInA,
+		FrameInB,
+		FrameInLerp,
+		AWithXPointToB,
+		AWithYPointToB,
+		AWithZPointToB
+	};
+
 	inline const char* liveProfileName(LiveProfileKind kind)
 	{
 		return kind == LiveProfileKind::ThreeBA ? "3BA SMP" : "GT";
@@ -57,6 +67,8 @@ namespace hdt
 			btVector3 linearNonHookeanDamping{ 0, 0, 0 };
 			btVector3 angularNonHookeanDamping{ 0, 0, 0 };
 
+			float linearEquilibriumZ = 0.f;
+
 			bool operator==(const LiveConstraintParameters&) const = default;
 		};
 
@@ -76,21 +88,38 @@ namespace hdt
 			bool angularMotors = false;
 			bool linearServos = false;
 			bool angularServos = false;
+		FrameType frameType = FrameInB;
+		btTransform frame = btTransform::getIdentity();
 
 			bool matches(const LiveConstraint& target) const;
 		};
 
-		struct LiveBoneGravity
+		struct LiveBoneDamping
+		{
+			float linear = 0.f;
+			float angular = 0.f;
+
+			bool operator==(const LiveBoneDamping&) const = default;
+		};
+
+		struct LiveBoneValues
+		{
+			float mass = 0.f;
+			float gravity = 1.f;
+			LiveBoneDamping damping;
+		};
+
+		struct LiveBoneParameter
 		{
 			std::string bone;
 			std::string preset;
-			float factor;
+			LiveBoneValues values;
 		};
 
 		struct LiveProfile
 		{
 			std::vector<LiveConstraint> constraints;
-			std::vector<LiveBoneGravity> gravity;
+			std::vector<LiveBoneParameter> boneParameters;
 		};
 
 		// The accepted target and transition belong to this specific system.
@@ -109,10 +138,31 @@ namespace hdt
 		btQuaternion m_lastRootRotation;
 
 	private:
+		struct LiveFrameReference
+		{
+			btQsTransform poseA;
+			btQsTransform poseB;
+			btTransform rigToLocalA;
+			btTransform rigToLocalB;
+		};
+
+		struct LiveFramePair
+		{
+			btTransform a;
+			btTransform b;
+		};
+
+		struct LiveFrameTransition
+		{
+			LiveFramePair start;
+			LiveFramePair target;
+		};
+
 		struct AttachedLiveConstraint
 		{
 			LiveConstraint source;
 			Generic6DofConstraint* constraint = nullptr;  // Owned by this system's constraint lists.
+			std::optional<LiveFrameReference> frameReference;
 		};
 
 		struct LiveConstraintTransition
@@ -120,6 +170,9 @@ namespace hdt
 			Generic6DofConstraint* constraint;
 			LiveConstraintParameters start;
 			LiveConstraintParameters target;
+			bool blendEquilibriumZ;
+			bool blendNonHookean;
+			std::optional<LiveFrameTransition> frames;
 		};
 
 		struct AttachedLiveBone
@@ -129,18 +182,28 @@ namespace hdt
 			SkinnedMeshBone* bone;  // Owned by this system's bone list.
 		};
 
-		struct LiveGravityTransition
+		struct LiveBoneTransition
 		{
 			SkinnedMeshBone* bone;
 			float start;
 			float target;
 		};
 
+		struct LiveDampingTransition
+		{
+			SkinnedMeshBone* bone;
+			LiveBoneDamping start;
+			LiveBoneDamping target;
+		};
+
 		LiveProfileKind m_liveProfileKind = LiveProfileKind::None;
+		bool m_liveGTChest = false;
 		std::vector<AttachedLiveConstraint> m_liveConstraints;
 		std::vector<AttachedLiveBone> m_liveBones;
 		std::vector<LiveConstraintTransition> m_liveConstraintTransitions;
-		std::vector<LiveGravityTransition> m_liveGravityTransitions;
+		std::vector<LiveBoneTransition> m_liveGravityTransitions;
+		std::vector<LiveBoneTransition> m_liveMassTransitions;
+		std::vector<LiveDampingTransition> m_liveDampingTransitions;
 		std::string m_liveTarget;
 		float m_liveElapsed = 0;
 		float m_liveDuration = 0;
@@ -150,11 +213,14 @@ namespace hdt
 
 	class SkyrimSystemCreator
 	{
+		friend class SkyrimSystem;
+
 	public:
 		struct LiveProfileFamily
 		{
 			LiveProfileKind kind = LiveProfileKind::None;
 			std::string key;
+			bool gtChest = false;
 		};
 
 		SkyrimSystemCreator();
@@ -207,16 +273,6 @@ namespace hdt
 			float m_gravityFactor = 1.0f;
 			float m_windFactor = 1.0f;
 			U32 m_collisionFilter = 0;
-		};
-
-		enum FrameType
-		{
-			FrameInA,
-			FrameInB,
-			FrameInLerp,
-			AWithXPointToB,
-			AWithYPointToB,
-			AWithZPointToB
 		};
 
 		struct GenericConstraintTemplate

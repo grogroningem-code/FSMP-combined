@@ -166,6 +166,26 @@ namespace hdt
 	{
 		enum class LiveZone { Chest, Glutes, Abdomen, Thighs, Unsupported };
 
+		bool isGTChestBone(std::string_view name)
+		{
+			if (name == "Soft_LN00" || name == "Soft_RN00")
+				return true;
+			return name.size() == 9 &&
+			       (name.starts_with("Soft_L") || name.starts_with("Soft_R")) &&
+			       name[6] >= '1' && name[6] <= '8' && name[7] == '0' &&
+			       name[8] >= '1' && name[8] <= '3';
+		}
+
+		bool isGTChestChain(std::string_view a, std::string_view b)
+		{
+			if (a.size() != 9 || b.size() != 9 || a.substr(0, 8) != b.substr(0, 8))
+				return false;
+			return (a.starts_with("Soft_L") || a.starts_with("Soft_R")) &&
+			       a[6] >= '1' && a[6] <= '8' && a[7] == '0' &&
+			       a[8] >= '0' && a[8] <= '3' && b[8] >= '0' && b[8] <= '3' &&
+			       (a[8] == b[8] + 1 || b[8] == a[8] + 1);
+		}
+
 		bool is3BAChestBone(std::string_view name)
 		{
 			return name == "L Breast01" || name == "R Breast01" ||
@@ -245,9 +265,55 @@ namespace hdt
 			return std::isfinite(factor) && factor >= 0.f && factor <= 1.f;
 		}
 
+		bool isSafeLiveDamping(const SkyrimSystem::LiveBoneDamping& damping)
+		{
+			return std::isfinite(damping.linear) && damping.linear >= 0.f && damping.linear <= 1.f &&
+			       std::isfinite(damping.angular) && damping.angular >= 0.f && damping.angular <= 1.f;
+		}
+
 		bool isSafeLiveScale(float scale)
 		{
 			return std::isfinite(scale) && scale >= 1.0e-6f && scale <= 1.0e6f;
+		}
+
+		bool isSafeLiveFrame(const btTransform& frame)
+		{
+			const auto& basis = frame.getBasis();
+			return isSafeLiveVector(frame.getOrigin(), -1.0e7f) &&
+			       isSafeLiveVector(basis[0], -2.f, 2.f) &&
+			       isSafeLiveVector(basis[1], -2.f, 2.f) &&
+			       isSafeLiveVector(basis[2], -2.f, 2.f) &&
+			       std::abs(basis.determinant() - 1.f) <= 1.0e-3f;
+		}
+
+		bool sameLiveFrame(const btTransform& first, const btTransform& second)
+		{
+			const auto& a = first.getOrigin();
+			const auto& b = second.getOrigin();
+			// The fourth component of Bullet's origin vector is unused.
+			return first.getBasis() == second.getBasis() && a.x() == b.x() && a.y() == b.y() && a.z() == b.z();
+		}
+
+		btTransform interpolateLiveFrame(const btTransform& start, const btTransform& target, float weight, float scale)
+		{
+			btTransform frame = weight == 0.f ? start : target;
+			if (weight > 0.f && weight < 1.f) {
+				const auto from = start.getRotation().normalized();
+				auto to = target.getRotation().normalized();
+				if (from.dot(to) < 0.f)
+					to = -to;
+				const auto rotation = from.dot(to) > 0.9999f ?
+					(from * (1.f - weight) + to * weight).normalized() : from.slerp(to, weight);
+				frame.setRotation(rotation);
+				frame.setOrigin(start.getOrigin().lerp(target.getOrigin(), weight));
+			}
+			frame.getOrigin() *= scale;
+			return frame;
+		}
+
+		bool isSafeLiveMass(float mass)
+		{
+			return std::isfinite(mass) && mass > 0.f && mass <= 1.0e7f;
 		}
 
 		// Bullet treats lower > upper as free. Keep the source limits on any
@@ -280,31 +346,61 @@ namespace hdt
 	bool SkyrimSystem::blendLiveProfile(const LiveProfile& target, std::string path, float seconds)
 	{
 		if (m_liveConstraints.empty() || m_liveConstraints.size() != target.constraints.size() ||
-		    m_liveBones.size() != target.gravity.size())
+		    m_liveBones.size() != target.boneParameters.size())
 			return false;
 
 		const bool is3BA = m_liveProfileKind == LiveProfileKind::ThreeBA;
-		std::vector<LiveGravityTransition> gravity;
-		gravity.reserve(target.gravity.size());
-		for (size_t index = 0; index < target.gravity.size(); ++index) {
+		std::vector<LiveBoneTransition> boneTransitions;
+		boneTransitions.reserve(target.boneParameters.size());
+		std::vector<LiveDampingTransition> dampingTransitions;
+		float startingMass = 0.f;
+		float targetMass = 0.f;
+		size_t movingBones = 0;
+		for (size_t index = 0; index < target.boneParameters.size(); ++index) {
 			const auto& attached = m_liveBones[index];
-			const auto& goal = target.gravity[index];
-			if (attached.name != goal.bone || attached.preset != goal.preset || !isSafeGravityFactor(goal.factor))
+			const auto& goal = target.boneParameters[index];
+			if (attached.name != goal.bone || attached.preset != goal.preset)
 				return false;
 			auto* bone = attached.bone;
-			if (!bone || bone->m_rig.isStaticOrKinematicObject() || (bone->m_rig.getFlags() & BT_DISABLE_WORLD_GRAVITY))
+			if (!bone)
 				continue;
-			if (!isSafeGravityFactor(bone->m_gravityFactor))
-				return false;
-			if (bone->m_gravityFactor != goal.factor)
-				gravity.push_back({ bone, bone->m_gravityFactor, goal.factor });
+			if (m_liveGTChest) {
+				auto& rigidBody = bone->m_rig;
+				const float scale = bone->m_currentTransform.getScale();
+				if (rigidBody.isStaticOrKinematicObject() || !isSafeLiveScale(scale) ||
+				    !isSafeLiveMass(goal.values.mass) || !isSafeLiveDamping(goal.values.damping))
+					return false;
+				const float current = 1.f / (rigidBody.getInvMass() * scale * scale * scale);
+				const LiveBoneDamping currentDamping{ rigidBody.getLinearDamping(), rigidBody.getAngularDamping() };
+				if (!isSafeLiveMass(current) || !isSafeLiveDamping(currentDamping))
+					return false;
+				startingMass += current;
+				targetMass += goal.values.mass;
+				++movingBones;
+				if (std::abs(current - goal.values.mass) > 1.0e-6f * std::max(current, goal.values.mass))
+					boneTransitions.push_back({ bone, current, goal.values.mass });
+				if (currentDamping != goal.values.damping)
+					dampingTransitions.push_back({ bone, currentDamping, goal.values.damping });
+			} else if (!bone->m_rig.isStaticOrKinematicObject() && !(bone->m_rig.getFlags() & BT_DISABLE_WORLD_GRAVITY)) {
+				if (!isSafeGravityFactor(bone->m_gravityFactor) || !isSafeGravityFactor(goal.values.gravity))
+					return false;
+				if (bone->m_gravityFactor != goal.values.gravity)
+					boneTransitions.push_back({ bone, bone->m_gravityFactor, goal.values.gravity });
+			}
 		}
+		if (m_liveGTChest && movingBones == 0)
+			return false;
 
 		std::vector<LiveConstraintTransition> transition;
 		transition.reserve(target.constraints.size());
 		size_t matched = 0;
 		std::array<size_t, 4> changedByZone{};
 		int keptAxes = 0;
+		int equilibriumLinks = 0;
+		int gtNonHookeanLinks = 0;
+		int gtAttachmentFrameLinks = 0;
+		const bool regularGT = m_liveProfileKind == LiveProfileKind::GT &&
+		    path.find("__gt-growth1_gt_medium_gt_large_k1_q") != std::string::npos;
 		for (size_t index = 0; index < target.constraints.size(); ++index) {
 			const auto& attached = m_liveConstraints[index];
 			const auto& goal = target.constraints[index];
@@ -329,6 +425,9 @@ namespace hdt
 				return false;
 
 			const auto* linear = constraint->getTranslationalLimitMotor();
+			const bool blendEquilibriumZ = regularGT && isGTChestChain(goal.bodyA, goal.bodyB);
+			const bool gtNonHookean = m_liveGTChest && zone == LiveZone::Chest;
+			const bool blendNonHookean = is3BA || gtNonHookean;
 			LiveConstraintParameters start;
 			for (int axis = 0; axis < 3; ++axis) {
 				// The motor initializes the three axes, not btVector3's fourth component.
@@ -341,22 +440,65 @@ namespace hdt
 				start.angularDamping[axis] = angular->m_springDamping;
 				start.angularLower[axis] = angular->m_loLimit;
 				start.angularUpper[axis] = angular->m_hiLimit;
-				if (is3BA) {
+				if (blendNonHookean) {
 					start.linearNonHookeanStiffness[axis] = linear->m_nonHookeanStiffness[axis];
 					start.linearNonHookeanDamping[axis] = linear->m_nonHookeanDamping[axis];
 					start.angularNonHookeanStiffness[axis] = angular->m_nonHookeanStiffness;
 					start.angularNonHookeanDamping[axis] = angular->m_nonHookeanDamping;
 				}
 			}
-			if (!isSafeLiveParameters(start) || (is3BA && !isSafeNonHookeanFactors(start)))
+			if (!isSafeLiveParameters(start) || (blendNonHookean && !isSafeNonHookeanFactors(start)))
 				return false;
 			LiveConstraintParameters end = goal.parameters;
+			if (gtNonHookean && (start.linearNonHookeanStiffness != end.linearNonHookeanStiffness ||
+			                      start.angularNonHookeanStiffness != end.angularNonHookeanStiffness ||
+			                      start.linearNonHookeanDamping != end.linearNonHookeanDamping ||
+			                      start.angularNonHookeanDamping != end.angularNonHookeanDamping))
+				++gtNonHookeanLinks;
+			if (blendEquilibriumZ) {
+				start.linearEquilibriumZ = linear->m_equilibriumPoint[2] / limitScale;
+				if (!std::isfinite(start.linearEquilibriumZ) || std::abs(start.linearEquilibriumZ) > 1.0e7f ||
+				    !std::isfinite(end.linearEquilibriumZ) || std::abs(end.linearEquilibriumZ) > 1.0e7f)
+					return false;
+				equilibriumLinks += start.linearEquilibriumZ != end.linearEquilibriumZ;
+			} else {
+				end.linearEquilibriumZ = 0.f;
+			}
+			std::optional<LiveFrameTransition> frames;
+			if (m_liveGTChest && zone == LiveZone::Chest) {
+				if (!attached.frameReference || !isSafeLiveFrame(goal.frame) ||
+				    !isSafeLiveScale(constraint->m_scaleA) || !isSafeLiveScale(constraint->m_scaleB) ||
+				    (goal.frameType != FrameInA && goal.frameType != FrameInB && goal.frameType != FrameInLerp))
+					return false;
+				const auto& reference = *attached.frameReference;
+				if (!isSafeLiveScale(reference.poseA.getScale()) || !isSafeLiveScale(reference.poseB.getScale()))
+					return false;
+				LiveFramePair targetFrames;
+				SkyrimSystemCreator::calcFrame(goal.frameType, goal.frame, reference.poseA, reference.poseB,
+					targetFrames.a, targetFrames.b);
+				// Match the ordinary constructor, before scaleConstraint() applies either endpoint scale.
+				targetFrames.a = reference.rigToLocalA * targetFrames.a;
+				targetFrames.b = reference.rigToLocalB * targetFrames.b;
+				if (goal.reversed)
+					std::swap(targetFrames.a, targetFrames.b);
+
+				LiveFramePair currentFrames{ constraint->getFrameOffsetA(), constraint->getFrameOffsetB() };
+				currentFrames.a.getOrigin() /= constraint->m_scaleA;
+				currentFrames.b.getOrigin() /= constraint->m_scaleB;
+				if (!isSafeLiveFrame(currentFrames.a) || !isSafeLiveFrame(currentFrames.b) ||
+				    !isSafeLiveFrame(targetFrames.a) || !isSafeLiveFrame(targetFrames.b))
+					return false;
+				if (!sameLiveFrame(currentFrames.a, targetFrames.a) || !sameLiveFrame(currentFrames.b, targetFrames.b)) {
+					frames = LiveFrameTransition{ currentFrames, targetFrames };
+					++gtAttachmentFrameLinks;
+				}
+			}
 			keptAxes += keepFreeLimitMode(start.linearLower, start.linearUpper, end.linearLower, end.linearUpper);
 			keptAxes += keepFreeLimitMode(start.angularLower, start.angularUpper, end.angularLower, end.angularUpper);
 			++matched;
-			if (start != end) {
+			if (start != end || frames) {
 				++changedByZone[static_cast<size_t>(zone)];
-				transition.push_back({ constraint, start, end });
+				transition.push_back({ constraint, start, end, blendEquilibriumZ, blendNonHookean, std::move(frames) });
 			}
 		}
 		if (matched == 0)
@@ -365,14 +507,33 @@ namespace hdt
 		const auto* profileName = liveProfileName(m_liveProfileKind);
 		logger::info("[ShapePhysicsLive] Accepted {} parameter target {} ({} links changing: chest {}, glutes {}, abdomen {}, thighs {}; {} limit axes held; {} seconds)",
 			profileName, path, transition.size(), changedByZone[0], changedByZone[1], changedByZone[2], changedByZone[3], keptAxes, seconds);
-		if (!gravity.empty())
-			logger::info("[ShapePhysicsLive] Blending {} 3BA SMP chest gravity factors for {}", gravity.size(), path);
+		if (equilibriumLinks > 0)
+			logger::info("[ShapePhysicsLive] Blending GT chest Z equilibrium on {} links for {}", equilibriumLinks, path);
+		if (gtNonHookeanLinks > 0)
+			logger::info("[ShapePhysicsLive] Blending GT chest non-Hookean stiffness and damping on {} links for {}", gtNonHookeanLinks, path);
+		if (gtAttachmentFrameLinks > 0)
+			logger::info("[ShapePhysicsLive] Blending GT chest attachment frames on {} links for {}", gtAttachmentFrameLinks, path);
+		if (m_liveGTChest)
+			logger::info("[ShapePhysicsLive] GT chest mass for {}: {:.3f} -> {:.3f} ({} of {} bones changing)",
+				path, startingMass, targetMass, boneTransitions.size(), movingBones);
+		else if (!boneTransitions.empty())
+			logger::info("[ShapePhysicsLive] Blending {} 3BA SMP chest gravity factors for {}", boneTransitions.size(), path);
+		if (!dampingTransitions.empty()) {
+			const auto& example = dampingTransitions.front();
+			logger::info("[ShapePhysicsLive] Blending GT chest bone damping on {} bones for {} (first changed linear {:.3f} -> {:.3f}, angular {:.3f} -> {:.3f})",
+				dampingTransitions.size(), path, example.start.linear, example.target.linear, example.start.angular, example.target.angular);
+		}
 		m_liveTarget = std::move(path);
 		m_liveConstraintTransitions = std::move(transition);
-		m_liveGravityTransitions = std::move(gravity);
+		if (m_liveGTChest)
+			m_liveMassTransitions = std::move(boneTransitions);
+		else
+			m_liveGravityTransitions = std::move(boneTransitions);
+		m_liveDampingTransitions = std::move(dampingTransitions);
 		m_liveElapsed = 0;
 		m_liveDuration = seconds;
-		if (m_liveConstraintTransitions.empty() && m_liveGravityTransitions.empty())
+		if (m_liveConstraintTransitions.empty() && m_liveGravityTransitions.empty() && m_liveMassTransitions.empty() &&
+		    m_liveDampingTransitions.empty())
 			logger::info("[ShapePhysicsLive] {} parameters already match {}", profileName, m_liveTarget);
 		return true;
 	}
@@ -380,7 +541,9 @@ namespace hdt
 	void SkyrimSystem::readTransform(float timeStep)
 	{
 		SkinnedMeshSystem::readTransform(timeStep);
-		if (block_resetting || (m_liveConstraintTransitions.empty() && m_liveGravityTransitions.empty()) ||
+		if (block_resetting ||
+		    (m_liveConstraintTransitions.empty() && m_liveGravityTransitions.empty() && m_liveMassTransitions.empty() &&
+		     m_liveDampingTransitions.empty()) ||
 		    !std::isfinite(timeStep) || timeStep <= 0)
 			return;
 
@@ -389,23 +552,44 @@ namespace hdt
 		m_liveElapsed = std::min(m_liveDuration, m_liveElapsed + timeStep);
 		const float progress = m_liveElapsed / m_liveDuration;
 		const float weight = progress * progress * (3.f - 2.f * progress);
-		const bool is3BA = m_liveProfileKind == LiveProfileKind::ThreeBA;
+		const auto stopAfterInvalidScale = [&]() {
+			logger::warn("[ShapePhysicsLive] Stopped {} parameter transition to {} after an invalid bone scale",
+				liveProfileName(m_liveProfileKind), m_liveTarget);
+			m_liveTarget.clear();
+			m_liveConstraintTransitions.clear();
+			m_liveGravityTransitions.clear();
+			m_liveMassTransitions.clear();
+			m_liveDampingTransitions.clear();
+		};
+		for (const auto& bone : m_liveMassTransitions) {
+			if (!isSafeLiveScale(bone.bone->m_currentTransform.getScale())) {
+				stopAfterInvalidScale();
+				return;
+			}
+		}
+		for (const auto& link : m_liveConstraintTransitions) {
+			if (link.frames && (!isSafeLiveScale(link.constraint->m_scaleA) || !isSafeLiveScale(link.constraint->m_scaleB))) {
+				stopAfterInvalidScale();
+				return;
+			}
+		}
 		for (const auto& link : m_liveConstraintTransitions) {
 			auto* constraint = link.constraint;
 			const auto linearScale = constraint->linearStiffnessScale();
 			const auto angularScale = constraint->angularStiffnessScale();
 			const auto limitScale = constraint->linearLimitScale();
 			if (!isSafeLiveScale(linearScale) || !isSafeLiveScale(angularScale) || !isSafeLiveScale(limitScale)) {
-				m_liveTarget.clear();
-				m_liveConstraintTransitions.clear();
-				m_liveGravityTransitions.clear();
-				logger::warn("[ShapePhysicsLive] Stopped {} parameter transition after an invalid bone scale", liveProfileName(m_liveProfileKind));
+				stopAfterInvalidScale();
 				return;
 			}
 			constraint->setLinearLowerLimit(link.start.linearLower.lerp(link.target.linearLower, weight) * limitScale);
 			constraint->setLinearUpperLimit(link.start.linearUpper.lerp(link.target.linearUpper, weight) * limitScale);
 			constraint->setAngularLowerLimit(link.start.angularLower.lerp(link.target.angularLower, weight));
 			constraint->setAngularUpperLimit(link.start.angularUpper.lerp(link.target.angularUpper, weight));
+			if (link.blendEquilibriumZ) {
+				constraint->setEquilibriumPoint(2,
+					limitScale * std::lerp(link.start.linearEquilibriumZ, link.target.linearEquilibriumZ, weight));
+			}
 			const auto* linear = constraint->getTranslationalLimitMotor();
 			for (int axis = 0; axis < 3; ++axis) {
 				const auto* angular = constraint->getRotationalLimitMotor(axis);
@@ -417,7 +601,7 @@ namespace hdt
 					link.target.linearDamping[axis], weight), linear->m_springDampingLimited[axis]);
 				constraint->setDamping(axis + 3, std::lerp(link.start.angularDamping[axis],
 					link.target.angularDamping[axis], weight), angular->m_springDampingLimited);
-				if (is3BA) {
+				if (link.blendNonHookean) {
 					// These factors are dimensionless and the stock scaler leaves them unchanged.
 					constraint->setNonHookeanStiffness(axis, std::lerp(link.start.linearNonHookeanStiffness[axis],
 						link.target.linearNonHookeanStiffness[axis], weight));
@@ -429,12 +613,34 @@ namespace hdt
 						link.target.angularNonHookeanDamping[axis], weight));
 				}
 			}
+			if (link.frames) {
+				const auto& frames = *link.frames;
+				// The base read has already scaled the existing frames. Apply each scale once.
+				constraint->setFrames(
+					interpolateLiveFrame(frames.start.a, frames.target.a, weight, constraint->m_scaleA),
+					interpolateLiveFrame(frames.start.b, frames.target.b, weight, constraint->m_scaleB));
+			}
 		}
 		for (const auto& bone : m_liveGravityTransitions)
 			bone.bone->m_gravityFactor = std::lerp(bone.start, bone.target, weight);
+		for (const auto& bone : m_liveMassTransitions) {
+			const float scale = bone.bone->m_currentTransform.getScale();
+			auto& rigidBody = bone.bone->m_rig;
+			// Match SkyrimBone's cubic mass scaling and preserve the authored inertia.
+			const auto inverseInertia = rigidBody.getInvInertiaDiagLocal();
+			rigidBody.setMassProps(std::lerp(bone.start, bone.target, weight) * scale * scale * scale, btVector3(0, 0, 0));
+			rigidBody.setInvInertiaDiagLocal(inverseInertia);
+			rigidBody.updateInertiaTensor();
+		}
+		for (const auto& bone : m_liveDampingTransitions) {
+			bone.bone->m_rig.setDamping(std::lerp(bone.start.linear, bone.target.linear, weight),
+				std::lerp(bone.start.angular, bone.target.angular, weight));
+		}
 		if (progress == 1.f) {
 			m_liveConstraintTransitions.clear();
 			m_liveGravityTransitions.clear();
+			m_liveMassTransitions.clear();
+			m_liveDampingTransitions.clear();
 			logger::info("[ShapePhysicsLive] Finished {} parameter transition to {}", liveProfileName(m_liveProfileKind), m_liveTarget);
 		}
 	}
@@ -492,7 +698,14 @@ namespace hdt
 				return {};
 			}
 		}
-		return { kind, normalized.substr(0, directory.size() + separator + 2 + stampEnd) };
+		auto key = normalized.substr(0, directory.size() + separator + 2 + stampEnd);
+		const bool gtChest = id == "gt_small" &&
+		                         name.find("__gt-growth1_gt_medium_gt_large_k1_q") != std::string_view::npos &&
+		                         name.find("_g04_") != std::string_view::npos;
+		// Switching from a profile with variable gravity requires a fresh attachment.
+		if (gtChest)
+			key += "_g04";
+		return { kind, std::move(key), gtChest };
 	}
 
 	std::optional<SkyrimSystem::LiveProfile> SkyrimSystemCreator::readLiveProfile(const std::string& path, LiveProfileKind kind)
@@ -508,29 +721,39 @@ namespace hdt
 
 		SkyrimSystem::LiveProfile profile;
 		const bool is3BA = kind == LiveProfileKind::ThreeBA;
-		std::unordered_map<std::string, float> gravityDefaults;
-		const auto getGravityDefault = [&](const std::string& preset) {
-			auto found = gravityDefaults.find(preset);
-			if (found == gravityDefaults.end())
-				found = gravityDefaults.find("");
-			return found == gravityDefaults.end() ? 1.f : found->second;
+		const bool gtChest = liveProfileFamily(path).gtChest;
+		std::unordered_map<std::string, SkyrimSystem::LiveBoneValues> boneDefaults;
+		const auto getBoneDefault = [&](const std::string& preset) {
+			auto found = boneDefaults.find(preset);
+			if (found == boneDefaults.end())
+				found = boneDefaults.find("");
+			return found == boneDefaults.end() ? SkyrimSystem::LiveBoneValues{} : found->second;
 		};
-		const auto readGravity = [&](float initial) {
-			// Read the same per-bone field as the regular loader without constructing shapes.
+		const auto readNormalized = [&]() {
+			const auto value = reader.readFloat();
+			return std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : value;
+		};
+		const auto readBoneParameters = [&](SkyrimSystem::LiveBoneValues values) {
+			// Match the full loader's defaults and Bullet's clamping without constructing shapes.
 			while (reader.Inspect()) {
 				if (reader.GetInspected() == XMLReader::Inspected::EndTag)
 					break;
 				if (reader.GetInspected() != XMLReader::Inspected::StartTag)
 					continue;
-				if (reader.GetName() == "gravity-factor") {
-					initial = reader.readFloat();
-					if (std::isfinite(initial))
-						initial = std::clamp(initial, 0.f, 1.f);
+				const auto name = reader.GetName();
+				if (gtChest && name == "mass") {
+					values.mass = reader.readFloat();
+				} else if (gtChest && name == "linearDamping") {
+					values.damping.linear = readNormalized();
+				} else if (gtChest && name == "angularDamping") {
+					values.damping.angular = readNormalized();
+				} else if (is3BA && name == "gravity-factor") {
+					values.gravity = readNormalized();
 				} else {
 					reader.skipCurrentElement();
 				}
 			}
-			return initial;
+			return values;
 		};
 		try {
 			while (reader.Inspect()) {
@@ -540,24 +763,25 @@ namespace hdt
 					continue;
 
 				const auto name = reader.GetName();
-				if (is3BA && name == "bone-default") {
+				if ((is3BA || gtChest) && name == "bone-default") {
 					const auto preset = reader.getAttribute("name", "");
 					const auto extends = reader.getAttribute("extends", "");
-					const auto factor = readGravity(getGravityDefault(extends));
-					if (!isSafeGravityFactor(factor))
+					const auto values = readBoneParameters(getBoneDefault(extends));
+					if (!std::isfinite(values.mass) || !isSafeLiveDamping(values.damping) || !isSafeGravityFactor(values.gravity))
 						return std::nullopt;
-					gravityDefaults[preset] = factor;
-				} else if (is3BA && name == "bone") {
+					boneDefaults[preset] = values;
+				} else if ((is3BA || gtChest) && name == "bone") {
 					auto bone = reader.getAttribute("name");
-					if (!is3BAChestBone(bone)) {
+					if (!(gtChest ? isGTChestBone(bone) : is3BAChestBone(bone))) {
 						reader.skipCurrentElement();
 						continue;
 					}
 					auto preset = reader.getAttribute("template", "");
-					const auto factor = readGravity(getGravityDefault(preset));
-					if (!isSafeGravityFactor(factor))
+					const auto values = readBoneParameters(getBoneDefault(preset));
+					if ((gtChest && (!isSafeLiveMass(values.mass) || !isSafeLiveDamping(values.damping))) ||
+					    (is3BA && !isSafeGravityFactor(values.gravity)))
 						return std::nullopt;
-					profile.gravity.push_back({ std::move(bone), std::move(preset), factor });
+					profile.boneParameters.push_back({ std::move(bone), std::move(preset), values });
 				} else if (name == "generic-constraint-default") {
 					const auto className = reader.getAttribute("name", "");
 					const auto extends = reader.getAttribute("extends", "");
@@ -566,14 +790,16 @@ namespace hdt
 					m_genericConstraintTemplates[className] = values;
 				} else if (name == "generic-constraint") {
 					SkyrimSystem::LiveConstraint link{ reader.getAttribute("bodyA"), reader.getAttribute("bodyB"), reader.getAttribute("template", "") };
-					if (liveZone(link, kind) == LiveZone::Unsupported) {
+					const auto zone = liveZone(link, kind);
+					if (zone == LiveZone::Unsupported) {
 						reader.skipCurrentElement();
 						continue;
 					}
 					auto values = getGenericConstraintTemplate(link.preset);
 					readGenericConstraintTemplate(values);
-					readLiveConstraintSettings(link, values, is3BA);
-					if (!isSafeLiveParameters(link.parameters) || (is3BA && !isSafeNonHookeanFactors(link.parameters)))
+					const bool includeNonHookean = is3BA || (gtChest && zone == LiveZone::Chest);
+					readLiveConstraintSettings(link, values, includeNonHookean);
+					if (!isSafeLiveParameters(link.parameters) || (includeNonHookean && !isSafeNonHookeanFactors(link.parameters)))
 						return std::nullopt;
 					// Match the normalization applied by Bullet's angular limit setters.
 					for (int axis = 0; axis < 3; ++axis) {
@@ -600,6 +826,7 @@ namespace hdt
 	{
 		link.parameters = { values.linearStiffness, values.angularStiffness, values.linearDamping, values.angularDamping,
 			values.linearLowerLimit, values.linearUpperLimit, values.angularLowerLimit, values.angularUpperLimit };
+		link.parameters.linearEquilibriumZ = values.linearEquilibrium[2];
 		if (includeNonHookean) {
 			link.parameters.linearNonHookeanStiffness = values.linearNonHookeanStiffness;
 			link.parameters.angularNonHookeanStiffness = values.angularNonHookeanStiffness;
@@ -616,6 +843,8 @@ namespace hdt
 		link.angularMotors = values.angularMotors;
 		link.linearServos = values.linearServoMotors;
 		link.angularServos = values.angularServoMotors;
+		link.frameType = values.frameType;
+		link.frame = values.frame;
 	}
 
 	void SkyrimSystemCreator::indexBone(SkyrimBone* bone)
@@ -712,7 +941,9 @@ namespace hdt
 		auto meshNameMap = file->second;
 
 		m_mesh = RE::make_smart<SkyrimSystem>(skeleton);
-		m_mesh->m_liveProfileKind = liveProfileFamily(path).kind;
+		const auto liveFamily = liveProfileFamily(path);
+		m_mesh->m_liveProfileKind = liveFamily.kind;
+		m_mesh->m_liveGTChest = liveFamily.gtChest;
 		m_boneIndex.clear();
 
 		// This forces the skeleton into a neutral reference pose, which avoids building invalid shape data
@@ -1127,7 +1358,8 @@ namespace hdt
 		const auto sourceName = m_reader->getAttribute("name");
 		RE::BSFixedString name = getRenamedBone(sourceName);
 		SkyrimSystem::AttachedLiveBone* attached = nullptr;
-		if (m_mesh->m_liveProfileKind == LiveProfileKind::ThreeBA && is3BAChestBone(sourceName)) {
+		if ((m_mesh->m_liveProfileKind == LiveProfileKind::ThreeBA && is3BAChestBone(sourceName)) ||
+		    (m_mesh->m_liveGTChest && isGTChestBone(sourceName))) {
 			m_mesh->m_liveBones.push_back({ sourceName, m_reader->getAttribute("template", ""), nullptr });
 			attached = &m_mesh->m_liveBones.back();
 		}
@@ -1713,7 +1945,8 @@ namespace hdt
 		auto clsname = link.preset;
 		const auto liveKind = m_mesh->m_liveProfileKind;
 		SkyrimSystem::AttachedLiveConstraint* attached = nullptr;
-		if (liveKind != LiveProfileKind::None && liveZone(link, liveKind) != LiveZone::Unsupported) {
+		const auto zone = liveKind == LiveProfileKind::None ? LiveZone::Unsupported : liveZone(link, liveKind);
+		if (zone != LiveZone::Unsupported) {
 			m_mesh->m_liveConstraints.push_back({ std::move(link) });
 			attached = &m_mesh->m_liveConstraints.back();
 		}
@@ -1793,8 +2026,12 @@ namespace hdt
 		constraint->getRotationalLimitMotor(2)->m_limitSoftness = 1;*/
 
 		if (attached) {
-			readLiveConstraintSettings(attached->source, cinfo, liveKind == LiveProfileKind::ThreeBA);
+			const bool includeNonHookean = liveKind == LiveProfileKind::ThreeBA ||
+			                               (m_mesh->m_liveGTChest && zone == LiveZone::Chest);
+			readLiveConstraintSettings(attached->source, cinfo, includeNonHookean);
 			attached->constraint = constraint.get();
+			if (m_mesh->m_liveGTChest && zone == LiveZone::Chest)
+				attached->frameReference = SkyrimSystem::LiveFrameReference{ trA, trB, bodyA->m_rigToLocal, bodyB->m_rigToLocal };
 		}
 
 		return constraint;
