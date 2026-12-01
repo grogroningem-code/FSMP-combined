@@ -1,5 +1,6 @@
 // Shape Physics "Smooth SMP Transitions" natives by ddumaa (ddumaa/hdtSMP64 bfe6004, GPLv3 with the upstream
-// exceptions). Moved out of dhdtPapyrusFunctions.cpp unchanged; only the registration is a function of its own.
+// exceptions). Moved out of dhdtPapyrusFunctions.cpp. Changes: the registration is a function of its own, and
+// findLiveSystem reads the cached first-person flag (PR 317) instead of walking the scene graph off the main thread.
 #include "ShapePhysicsLivePapyrus.h"
 #include "ActorManager.h"
 #include "hdtSkyrimPhysicsWorld.h"
@@ -28,7 +29,7 @@ namespace
 			if (!skeleton.skeleton)
 				continue;
 			const auto* owner = skeleton.skeleton->GetUserData();
-			if (!owner || owner->formID != actor || hdt::isFirstPersonSkeleton(skeleton.skeleton.get()))
+			if (!owner || owner->formID != actor || skeleton.m_isFirstPerson)
 				continue;
 			for (auto& armor : skeleton.getArmors()) {
 				if (!armor.armorWorn || !armor.hasPhysics() ||
