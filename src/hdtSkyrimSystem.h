@@ -390,7 +390,7 @@ namespace hdt
 		RE::BSTSmartPointer<Generic6DofConstraint> readGenericConstraint();
 		// Flobrim fork: constraint from a filled template (body of readGenericConstraint, shared with the seat hug)
 		RE::BSTSmartPointer<Generic6DofConstraint> buildGenericConstraint(SkyrimBone* bodyA, SkyrimBone* bodyB, const GenericConstraintTemplate& cinfo);
-		// Flobrim fork: generic seated hug (hdtSeatHug.cpp); runs in the reference pose, returns constraints added
+		// Flobrim fork: generic seated hug (hdtSeatHugBuild.cpp); runs in the reference pose, returns constraints added
 		std::uint32_t addSeatHug(const world::HugParams& params, std::string& report);
 		static void readLiveConstraintSettings(SkyrimSystem::LiveConstraint& link, const GenericConstraintTemplate& values,
 			bool includeNonHookean);

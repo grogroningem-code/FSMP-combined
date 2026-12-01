@@ -85,6 +85,7 @@ set(SOURCE_FILES
 	"${SOURCE_DIR}/hdtSkyrimBody.cpp"
 	"${SOURCE_DIR}/hdtWorldCollider.cpp"
 	"${SOURCE_DIR}/hdtSeatHug.cpp"
+	"${SOURCE_DIR}/hdtSeatHugBuild.cpp"
 	"${SOURCE_DIR}/hdtSeatHug.h"
 	"${SOURCE_DIR}/hdtWorldCollider.h"
 	"${SOURCE_DIR}/WorldCollisionAPI.h"

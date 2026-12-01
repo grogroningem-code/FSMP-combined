@@ -35,6 +35,7 @@ namespace hdt
 
 		bool block_resetting = false;
 		std::vector<RE::BSTSmartPointer<SkinnedMeshBone>>& getBones() { return m_bones; };
+		const std::vector<RE::BSTSmartPointer<BoneScaleConstraint>>& getConstraints() const { return m_constraints; }
 
 	protected:
 		std::vector<RE::BSTSmartPointer<SkinnedMeshBone>> m_bones;
