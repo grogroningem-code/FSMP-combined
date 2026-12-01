@@ -10,9 +10,28 @@
 #include "hdtSkinnedMesh/hdtStiffSpringConstraint.h"
 #include "hdtSkyrimBody.h"
 #include "hdtSkyrimBone.h"
+#include <optional>
+#include <string_view>
 
 namespace hdt
 {
+	enum class LiveProfileKind { None, GT, ThreeBA };
+
+	enum FrameType
+	{
+		FrameInA,
+		FrameInB,
+		FrameInLerp,
+		AWithXPointToB,
+		AWithYPointToB,
+		AWithZPointToB
+	};
+
+	inline const char* liveProfileName(LiveProfileKind kind)
+	{
+		return kind == LiveProfileKind::ThreeBA ? "3BA SMP" : "GT";
+	}
+
 	class PerVertexShape;
 	class SkyrimSystem : public SkinnedMeshSystem
 	{
@@ -33,6 +52,82 @@ namespace hdt
 		int findBoneIdx(const RE::BSFixedString& name);
 
 		float prepareForRead(float timeStep) override;
+		void readTransform(float timeStep) override;
+
+		struct LiveConstraintParameters
+		{
+			btVector3 linearStiffness{ 0, 0, 0 };
+			btVector3 angularStiffness{ 0, 0, 0 };
+			btVector3 linearDamping{ 0, 0, 0 };
+			btVector3 angularDamping{ 0, 0, 0 };
+			btVector3 linearLower{ 0, 0, 0 };
+			btVector3 linearUpper{ 0, 0, 0 };
+			btVector3 angularLower{ 0, 0, 0 };
+			btVector3 angularUpper{ 0, 0, 0 };
+			btVector3 linearNonHookeanStiffness{ 0, 0, 0 };
+			btVector3 angularNonHookeanStiffness{ 0, 0, 0 };
+			btVector3 linearNonHookeanDamping{ 0, 0, 0 };
+			btVector3 angularNonHookeanDamping{ 0, 0, 0 };
+
+			float linearEquilibriumZ = 0.f;
+
+			bool operator==(const LiveConstraintParameters&) const = default;
+		};
+
+		struct LiveConstraint
+		{
+			std::string bodyA;
+			std::string bodyB;
+			std::string preset;
+			LiveConstraintParameters parameters;
+			bool reversed = false;
+			bool linearEnabled = true;
+			bool angularEnabled = true;
+			bool limitLinearStiffness = true;
+			bool limitAngularStiffness = true;
+			bool limitDamping = true;
+			bool linearMotors = false;
+			bool angularMotors = false;
+			bool linearServos = false;
+			bool angularServos = false;
+		FrameType frameType = FrameInB;
+		btTransform frame = btTransform::getIdentity();
+
+			bool matches(const LiveConstraint& target) const;
+		};
+
+		struct LiveBoneDamping
+		{
+			float linear = 0.f;
+			float angular = 0.f;
+
+			bool operator==(const LiveBoneDamping&) const = default;
+		};
+
+		struct LiveBoneValues
+		{
+			float mass = 0.f;
+			float gravity = 1.f;
+			LiveBoneDamping damping;
+		};
+
+		struct LiveBoneParameter
+		{
+			std::string bone;
+			std::string preset;
+			LiveBoneValues values;
+		};
+
+		struct LiveProfile
+		{
+			std::vector<LiveConstraint> constraints;
+			std::vector<LiveBoneParameter> boneParameters;
+		};
+
+		// The accepted target and transition belong to this specific system.
+		// Call these methods under the simulation lock.
+		bool blendLiveProfile(const LiveProfile& target, std::string path, float seconds);
+		const std::string& liveTarget() const { return m_liveTarget; }
 
 		const std::vector<RE::BSTSmartPointer<SkinnedMeshBody>>& meshes() const { return m_meshes; }
 
@@ -50,14 +145,95 @@ namespace hdt
 		float absorbDiscontinuity(float timeStep);
 
 		DiscontinuityGuard m_discontinuityGuard;
+
+		struct LiveFrameReference
+		{
+			btQsTransform poseA;
+			btQsTransform poseB;
+			btTransform rigToLocalA;
+			btTransform rigToLocalB;
+		};
+
+		struct LiveFramePair
+		{
+			btTransform a;
+			btTransform b;
+		};
+
+		struct LiveFrameTransition
+		{
+			LiveFramePair start;
+			LiveFramePair target;
+		};
+
+		struct AttachedLiveConstraint
+		{
+			LiveConstraint source;
+			Generic6DofConstraint* constraint = nullptr;  // Owned by this system's constraint lists.
+			std::optional<LiveFrameReference> frameReference;
+		};
+
+		struct LiveConstraintTransition
+		{
+			Generic6DofConstraint* constraint;
+			LiveConstraintParameters start;
+			LiveConstraintParameters target;
+			bool blendEquilibriumZ;
+			bool blendNonHookean;
+			std::optional<LiveFrameTransition> frames;
+		};
+
+		struct AttachedLiveBone
+		{
+			std::string name;
+			std::string preset;
+			SkinnedMeshBone* bone;  // Owned by this system's bone list.
+		};
+
+		struct LiveBoneTransition
+		{
+			SkinnedMeshBone* bone;
+			float start;
+			float target;
+		};
+
+		struct LiveDampingTransition
+		{
+			SkinnedMeshBone* bone;
+			LiveBoneDamping start;
+			LiveBoneDamping target;
+		};
+
+		LiveProfileKind m_liveProfileKind = LiveProfileKind::None;
+		bool m_liveGTChest = false;
+		std::vector<AttachedLiveConstraint> m_liveConstraints;
+		std::vector<AttachedLiveBone> m_liveBones;
+		std::vector<LiveConstraintTransition> m_liveConstraintTransitions;
+		std::vector<LiveBoneTransition> m_liveGravityTransitions;
+		std::vector<LiveBoneTransition> m_liveMassTransitions;
+		std::vector<LiveDampingTransition> m_liveDampingTransitions;
+		std::string m_liveTarget;
+		float m_liveElapsed = 0;
+		float m_liveDuration = 0;
 	};
 
 	class XMLReader;
 
 	class SkyrimSystemCreator
 	{
+		friend class SkyrimSystem;
+
 	public:
+		struct LiveProfileFamily
+		{
+			LiveProfileKind kind = LiveProfileKind::None;
+			std::string key;
+			bool gtChest = false;
+		};
+
 		SkyrimSystemCreator();
+		static LiveProfileFamily liveProfileFamily(std::string_view path);
+		std::optional<SkyrimSystem::LiveProfile> readLiveProfile(const std::string& path, LiveProfileKind kind);
 
 		RE::BSTSmartPointer<SkyrimSystem> createOrUpdateSystem(RE::NiNode* skeleton, RE::NiAVObject* model, DefaultBBP::PhysicsFile_t* file, std::unordered_map<RE::BSFixedString, RE::BSFixedString>&& renameMap, SkyrimSystem* old_system);
 
@@ -105,16 +281,6 @@ namespace hdt
 			float m_gravityFactor = 1.0f;
 			float m_windFactor = 1.0f;
 			U32 m_collisionFilter = 0;
-		};
-
-		enum FrameType
-		{
-			FrameInA,
-			FrameInB,
-			FrameInLerp,
-			AWithXPointToB,
-			AWithYPointToB,
-			AWithZPointToB
 		};
 
 		struct GenericConstraintTemplate
@@ -226,6 +392,8 @@ namespace hdt
 		RE::BSTSmartPointer<Generic6DofConstraint> buildGenericConstraint(SkyrimBone* bodyA, SkyrimBone* bodyB, const GenericConstraintTemplate& cinfo);
 		// Flobrim fork: generic seated hug (hdtSeatHug.cpp); runs in the reference pose, returns constraints added
 		std::uint32_t addSeatHug(const world::HugParams& params, std::string& report);
+		static void readLiveConstraintSettings(SkyrimSystem::LiveConstraint& link, const GenericConstraintTemplate& values,
+			bool includeNonHookean);
 		RE::BSTSmartPointer<StiffSpringConstraint> readStiffSpringConstraint();
 		RE::BSTSmartPointer<ConeTwistConstraint> readConeTwistConstraint();
 		RE::BSTSmartPointer<ConstraintGroup> readConstraintGroup();

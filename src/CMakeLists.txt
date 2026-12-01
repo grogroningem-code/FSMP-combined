@@ -42,6 +42,8 @@ set(SOURCE_FILES
 	"${SOURCE_DIR}/Hooks.h"
 	"${SOURCE_DIR}/dhdtPapyrusFunctions.cpp"
 	"${SOURCE_DIR}/dhdtPapyrusFunctions.h"
+	"${SOURCE_DIR}/ShapePhysicsLivePapyrus.cpp"
+	"${SOURCE_DIR}/ShapePhysicsLivePapyrus.h"
 	"${SOURCE_DIR}/EventDebugLogger.cpp"
 	"${SOURCE_DIR}/EventDebugLogger.h"
 	"${SOURCE_DIR}/Events.cpp"

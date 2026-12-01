@@ -1,6 +1,7 @@
 #include "dhdtPapyrusFunctions.h"
 #include "dhdtOverrideManager.h"
 #include "hdtSkyrimPhysicsWorld.h"
+#include "ShapePhysicsLivePapyrus.h"
 
 bool RegisterFuncs(RE::BSScript::IVirtualMachine* registry)
 {
@@ -10,6 +11,7 @@ bool RegisterFuncs(RE::BSScript::IVirtualMachine* registry)
 	registry->RegisterFunction("QueryCurrentPhysicsFile", "DynamicHDT", hdt::papyrus::QueryCurrentPhysicsFile);
 	registry->RegisterFunction("TogglePhysics", "DynamicHDT", hdt::papyrus::TogglePhysics);
 	registry->RegisterFunction("ResetPhysics", "DynamicHDT", hdt::papyrus::ResetPhysics);
+	hdt::papyrus::RegisterShapePhysicsLive(registry);
 	//
 	return true;
 }
