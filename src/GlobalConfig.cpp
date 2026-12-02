@@ -97,6 +97,7 @@ namespace hdt
 		const auto& solver = sectionOrEmpty(doc, "solver", empty);
 		const auto& wind = sectionOrEmpty(doc, "wind", empty);
 		const auto& validation = sectionOrEmpty(doc, "validation", empty);
+		const auto& perf = sectionOrEmpty(doc, "perf", empty);
 
 		// --- smp --- (clampv keeps hand-edited numbers inside the engine's accepted range)
 		c.logLevel = clampv(read(smp, "logLevel", c.logLevel), 0, 5);
@@ -136,6 +137,15 @@ namespace hdt
 		c.windStrength = clampv(read(wind, "windStrength", c.windStrength), 0.0f, 1000.0f);
 		c.distanceForNoWind = clampv(read(wind, "distanceForNoWind", c.distanceForNoWind), 0.0f, 10000.0f);
 		c.distanceForMaxWind = clampv(read(wind, "distanceForMaxWind", c.distanceForMaxWind), 0.0f, 10000.0f);
+
+		// --- perf ---
+		c.windRayIntervalFrames = clampv(read(perf, "windRayIntervalFrames", c.windRayIntervalFrames), 1, 60);
+		c.reservedThreads = clampv(read(perf, "reservedThreads", c.reservedThreads), 0, 64);
+		c.farLodDistance = clampv(read(perf, "farLodDistance", c.farLodDistance), 0.0f, 100000.0f);
+		c.farLodSkipCollisions = read(perf, "farLodSkipCollisions", c.farLodSkipCollisions);
+		c.farLodIterations = clampv(read(perf, "farLodIterations", c.farLodIterations), 0, 128);
+		c.fastWindMath = read(perf, "fastWindMath", c.fastWindMath);
+		c.cacheActiveState = read(perf, "cacheActiveState", c.cacheActiveState);
 
 		// --- validation ---
 		c.modsDir = read(validation, "mods-dir", c.modsDir);
@@ -247,6 +257,24 @@ namespace hdt
 		w.Double(c.distanceForNoWind);
 		w.Key("distanceForMaxWind");
 		w.Double(c.distanceForMaxWind);
+		w.EndObject();
+
+		w.Key("perf");
+		w.StartObject();
+		w.Key("windRayIntervalFrames");
+		w.Int(c.windRayIntervalFrames);
+		w.Key("reservedThreads");
+		w.Int(c.reservedThreads);
+		w.Key("farLodDistance");
+		w.Double(c.farLodDistance);
+		w.Key("farLodSkipCollisions");
+		w.Bool(c.farLodSkipCollisions);
+		w.Key("farLodIterations");
+		w.Int(c.farLodIterations);
+		w.Key("fastWindMath");
+		w.Bool(c.fastWindMath);
+		w.Key("cacheActiveState");
+		w.Bool(c.cacheActiveState);
 		w.EndObject();
 
 		w.Key("validation");

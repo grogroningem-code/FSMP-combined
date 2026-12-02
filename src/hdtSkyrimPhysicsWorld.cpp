@@ -2,6 +2,7 @@
 #include "NonActorRayCaster.h"
 #include "PluginInterfaceImpl.h"
 #include "WeatherManager.h"
+#include "hdtPerf.h"
 #include "hdtPhysicsProfiler.h"
 
 #include <LinearMath/btQuickprof.h>
@@ -438,6 +439,14 @@ namespace hdt
 
 	void SkyrimPhysicsWorld::updateActiveState()
 	{
+		// Perf fork: tags/priorities are fixed at XML load, so the result only changes when a system enters
+		// or leaves the world. With perf.cacheActiveState on, skip the rebuild while nothing changed.
+		static std::uint32_t s_lastGeneration = ~0u;
+		const std::uint32_t generation = g_systemsGeneration.load();
+		if (g_perf.cacheActiveState && generation == s_lastGeneration)
+			return;
+		s_lastGeneration = generation;
+
 		struct Group
 		{
 			std::unordered_set<RE::BSFixedString> tags;

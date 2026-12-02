@@ -1,6 +1,7 @@
 #include "hdtSkinnedMeshWorld.h"
 #include "hdtBoneScaleConstraint.h"
 #include "hdtDispatcher.h"
+#include "hdtFarLodSolver.h"
 #include "hdtSkinnedMeshAlgorithm.h"
 #include "hdtSkyrimPhysicsWorld.h"
 #include "hdtSkyrimSystem.h"
@@ -33,7 +34,7 @@ namespace hdt
 			nullptr,
 			// Pool of regular sequential solvers one per hardware thread.
 			// Each island gets dispatched to a free solver on any thread.
-			new btConstraintSolverPoolMt(
+			new FarLodSolverPool(
 				initBulletTbbAndGetThreadCount()),
 			nullptr,  // no Mt solver, avoids btBatchedConstraints entirely (we are not designed for that yet)
 			nullptr)
@@ -80,6 +81,7 @@ namespace hdt
 		}
 
 		m_systems.push_back(hdt::make_smart(system));
+		++g_systemsGeneration;
 		for (int i = 0; i < system->m_meshes.size(); ++i) {
 			addCollisionObject(system->m_meshes[i].get(), 1, 1);
 		}
@@ -113,6 +115,7 @@ namespace hdt
 		}
 
 		m_systems.push_back(hdt::make_smart(system));
+		++g_systemsGeneration;
 		for (int i = 0; i < system->m_meshes.size(); ++i) {
 			addCollisionObject(system->m_meshes[i].get(), 1, 1);
 		}
@@ -160,6 +163,7 @@ namespace hdt
 
 		std::swap(*idx, m_systems.back());
 		m_systems.pop_back();
+		++g_systemsGeneration;
 
 		system->m_world = nullptr;
 	}
@@ -293,6 +297,7 @@ namespace hdt
 
 		const btScalar gustSpeed = clampScalar(windMagnitude * kGustSpeedPerForce, kMinGustSpeed, kMaxGustSpeed);
 
+		const auto wsin = [fast = g_perf.fastWindMath](btScalar x) { return fast ? fastSin(x) : std::sin(x); };
 		for (auto& i : m_systems) {
 			auto system = static_cast<SkyrimSystem*>(i.get());
 			if (btFuzzyZero(system->m_windFactor))  // skip any systems that aren't affected by wind
@@ -308,10 +313,10 @@ namespace hdt
 				const btScalar advectedTime = m_windTime - origin.dot(windDirection) / gustSpeed - origin.dot(side) * kCrosswindTimeScale;
 				const btScalar verticalPhase = origin.getZ() * kVerticalPhaseScale;
 
-				const btScalar longGust = std::sin(advectedTime * 0.55f + verticalPhase * 0.35f);
-				const btScalar midGust = std::sin(advectedTime * 1.35f + verticalPhase + longGust * 0.5f);
-				const btScalar flutter = std::sin(advectedTime * 4.15f + verticalPhase * 2.2f + midGust);
-				const btScalar gustPulse = 0.5f + 0.5f * std::sin(advectedTime * 0.85f + verticalPhase * 0.6f);
+				const btScalar longGust = wsin(advectedTime * 0.55f + verticalPhase * 0.35f);
+				const btScalar midGust = wsin(advectedTime * 1.35f + verticalPhase + longGust * 0.5f);
+				const btScalar flutter = wsin(advectedTime * 4.15f + verticalPhase * 2.2f + midGust);
+				const btScalar gustPulse = 0.5f + 0.5f * wsin(advectedTime * 0.85f + verticalPhase * 0.6f);
 				const btScalar gustBurst = gustPulse * gustPulse;
 				const btScalar gustScale = clampScalar(0.68f + longGust * 0.18f + midGust * 0.12f + flutter * 0.06f + gustBurst * 0.45f, 0.35f, 1.55f);
 
@@ -321,7 +326,7 @@ namespace hdt
 
 				const btScalar baseMagnitude = windMagnitude * windFactor;
 				const btScalar sidewaysFlutter = (midGust * 0.13f + flutter * 0.06f + gustBurst * 0.04f) * baseMagnitude;
-				const btScalar verticalFlutter = (std::sin(advectedTime * 1.9f + verticalPhase * 1.4f) * 0.018f + flutter * 0.01f) * baseMagnitude;
+				const btScalar verticalFlutter = (wsin(advectedTime * 1.9f + verticalPhase * 1.4f) * 0.018f + flutter * 0.01f) * baseMagnitude;
 
 				const btVector3 windForce =
 					m_windSpeed * windFactor * gustScale * relativeScale +

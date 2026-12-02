@@ -1,0 +1,33 @@
+#pragma once
+
+#include "hdtPerf.h"
+
+#include <BulletDynamics/Dynamics/btDiscreteDynamicsWorldMt.h>
+#include <algorithm>
+
+namespace hdt
+{
+	// Perf fork: the stock solver pool, except that an island made only of far-LOD bones (tagged by
+	// ActorManager::markDistanceLod) is solved with perf.farLodIterations instead of solver.numIterations.
+	// A batch that mixes far and near bones keeps the full count. farLodIterations 0 = stock.
+	class FarLodSolverPool : public btConstraintSolverPoolMt
+	{
+	public:
+		using btConstraintSolverPoolMt::btConstraintSolverPoolMt;
+
+		btScalar solveGroup(btCollisionObject** bodies, int numBodies, btPersistentManifold** manifolds, int numManifolds,
+			btTypedConstraint** constraints, int numConstraints, const btContactSolverInfo& info, btIDebugDraw* debugDrawer,
+			btDispatcher* dispatcher) override
+		{
+			const int farIterations = g_perf.farLodIterations;
+			const bool allFar = farIterations > 0 && numBodies > 0 &&
+			                    std::all_of(bodies, bodies + numBodies, [](const btCollisionObject* b) { return b->getUserIndex2() == kFarLodTag; });
+			if (!allFar)
+				return btConstraintSolverPoolMt::solveGroup(bodies, numBodies, manifolds, numManifolds, constraints, numConstraints, info, debugDrawer, dispatcher);
+
+			btContactSolverInfo farInfo = info;
+			farInfo.m_numIterations = farIterations;
+			return btConstraintSolverPoolMt::solveGroup(bodies, numBodies, manifolds, numManifolds, constraints, numConstraints, farInfo, debugDrawer, dispatcher);
+		}
+	};
+}

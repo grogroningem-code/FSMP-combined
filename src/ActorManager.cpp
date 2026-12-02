@@ -1,5 +1,6 @@
 
 #include "ActorManager.h"
+#include "hdtPerf.h"
 #include "ActorVisibilityBridge.h"
 #include "NonActorRayCaster.h"
 #include "WeatherManager.h"
@@ -517,6 +518,7 @@ namespace hdt
 		// had hidden; from then on it stays off until re-enabled.
 		const bool doHairInvisibility = m_hideSMPHairWhenInvisible || m_hairInvisibilityEngaged;
 		m_hairInvisibilityEngaged = m_hideSMPHairWhenInvisible;
+		perfBeginFrame();
 
 		for (auto& i : m_skeletons) {
 			// Keep physics-hair visibility in sync with the actor's invisibility state. Runs for every
@@ -546,6 +548,7 @@ namespace hdt
 
 			if (!budgetExempt)
 				activeSkeletons++;
+			markDistanceLod(i);
 
 			// Check wind obstructions for active skeletons.
 			if (!windEnabled)
@@ -564,56 +567,7 @@ namespace hdt
 				continue;
 			}
 
-			const auto owner = skyrim_cast<RE::Actor*>(i.skeletonOwner.get());
-			if (!owner) {
-				logger::debug("{} is active skeleton, but failed to cast to Actor, no wind obstruction check possible.", i.name());
-				continue;
-			}
-
-			// Get the  wind direction pointing TOWARDS the source of the wind
-			auto reverseWindDir = wind * -1.0f;
-
-			// Normalize the direction vector to ensure accurate math
-			reverseWindDir.Unitize();
-
-			// we project the ray forward by m_distanceForMaxWind
-			RE::NiPoint3 origin;
-
-			// If possible, use the head for the origin. Since hair is more likely to be affected, and
-			// it'd be more accurate in animations/height of the actor.
-			if (auto headNode = owner->GetNodeByName("NPC Head [Head]")) {
-				origin = headNode->world.translate;
-			} else {
-				origin = owner->data.location;
-				origin.z += 100.0f;  // Offset by 100 units so at least it's not their feet
-			}
-
-			RE::NiPoint3 targetPos = origin + reverseWindDir * world->m_distanceForMaxWind;
-
-			RE::NiPoint3 hitLocation;
-
-			const auto object = Actor_CalculateLOS(owner, &targetPos, &hitLocation, std::numbers::pi_v<float> * 2.f);
-
-			float targetWindFactor = 1.0f;
-			float dist = 0.0f;
-			if (object) {
-				auto diff = owner->data.location - hitLocation;
-				diff.z = 0;  // remove z component difference
-				dist = diff.Length();
-				// windfactor = 0 when dist <= m_distanceForNoWind, = 1 when dist >= m_distanceForMaxWind, and is linear with dist between these 2 values.
-				targetWindFactor = std::clamp((dist - world->m_distanceForNoWind) / (world->m_distanceForMaxWind - world->m_distanceForNoWind), 0.f, 1.f);
-			}
-
-			if (const float current = i.getWindFactor(); !btFuzzyZero(targetWindFactor - current)) {
-				const float next = std::lerp(current, targetWindFactor, 0.05f);
-				const float newWindFactor = std::abs(targetWindFactor - next) < 0.01f ? targetWindFactor : next;
-
-				if (object) {
-					logger::debug("{} blocked by {} with distance {:.2f}; setting windFactor {:.2f}.", i.name(), object->name, dist, newWindFactor);
-				}
-
-				i.updateWindFactor(newWindFactor);
-			}
+			updateSkeletonWind(i, wind);
 		}
 
 		for (auto& i : m_skeletons) {

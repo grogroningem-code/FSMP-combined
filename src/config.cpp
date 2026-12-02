@@ -3,6 +3,7 @@
 #include "GlobalConfig.h"
 #include "Hooks.h"
 #include "Validator/hdtAssetValidator.h"
+#include "hdtPerf.h"
 #include "hdtSkyrimPhysicsWorld.h"
 
 #include <algorithm>
@@ -89,6 +90,10 @@ namespace hdt
 		w->m_distanceForNoWind = c.distanceForNoWind;
 		w->m_distanceForMaxWind = c.distanceForMaxWind;
 
+		g_perf = { c.windRayIntervalFrames, c.reservedThreads, c.farLodDistance, c.farLodSkipCollisions,
+			c.farLodIterations, c.fastWindMath, c.cacheActiveState };
+		applyThreadReservation(c.reservedThreads);
+
 		g_validationConfig.modsDir = c.modsDir;
 
 		g_locale = c.locale;  // the Localization loader and the menu's Language dropdown both read this
@@ -145,6 +150,14 @@ namespace hdt
 		c.windStrength = w->m_windStrength;
 		c.distanceForNoWind = w->m_distanceForNoWind;
 		c.distanceForMaxWind = w->m_distanceForMaxWind;
+
+		c.windRayIntervalFrames = g_perf.windRayIntervalFrames;
+		c.reservedThreads = g_perf.reservedThreads;
+		c.farLodDistance = g_perf.farLodDistance;
+		c.farLodSkipCollisions = g_perf.farLodSkipCollisions;
+		c.farLodIterations = g_perf.farLodIterations;
+		c.fastWindMath = g_perf.fastWindMath;
+		c.cacheActiveState = g_perf.cacheActiveState;
 
 		c.modsDir = g_validationConfig.modsDir;
 		c.locale = g_locale;
@@ -249,6 +262,14 @@ namespace hdt
 		LOG("smp.minScreenSizePercent", a->m_minScreenSizePercent);
 		LOG("smp.actorVisibilityMode", a->m_actorVisibilityMode);
 		LOG("smp.cullNonActorSkeletons", a->m_cullNonActorSkeletons);
+
+		LOG("perf.windRayIntervalFrames", g_perf.windRayIntervalFrames);
+		LOG("perf.reservedThreads", g_perf.reservedThreads);
+		LOG("perf.farLodDistance", g_perf.farLodDistance);
+		LOG("perf.farLodSkipCollisions", g_perf.farLodSkipCollisions);
+		LOG("perf.farLodIterations", g_perf.farLodIterations);
+		LOG("perf.fastWindMath", g_perf.fastWindMath);
+		LOG("perf.cacheActiveState", g_perf.cacheActiveState);
 #undef LOG
 	}
 }

@@ -1,6 +1,7 @@
 #include "hdtDispatcher.h"
 #include "hdtSkinnedMeshAlgorithm.h"
 #include "hdtSkinnedMeshBody.h"
+#include "hdtPerf.h"
 
 #include <tbb/task_arena.h>
 
@@ -29,6 +30,11 @@ namespace hdt
 			return false;
 
 		if (shape0->m_isKinematic && shape1->m_isKinematic)
+			return false;
+
+		// Perf fork: a far-LOD body skips body-vs-body collision; world-collider pairs are kept.
+		if (g_perf.farLodSkipCollisions && !shape0->m_isWorldCollider && !shape1->m_isWorldCollider &&
+			(shape0->getUserIndex2() == kFarLodTag || shape1->getUserIndex2() == kFarLodTag))
 			return false;
 
 		return shape0->canCollideWith(shape1) && shape1->canCollideWith(shape0);

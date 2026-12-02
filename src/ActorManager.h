@@ -288,5 +288,9 @@ namespace hdt
 		static RE::NiNode* getCameraNode();
 
 		void setSkeletonsActive(const bool updateMetrics = false);
+		// Perf fork (ActorManagerPerf.cpp; non-virtual, no layout change): wind-shelter ray for one active
+		// skeleton, cached per perf.windRayIntervalFrames, and far-distance LOD tagging of its physics.
+		void updateSkeletonWind(Skeleton& skel, const RE::NiPoint3& wind);
+		static void markDistanceLod(Skeleton& skel);
 	};
 }

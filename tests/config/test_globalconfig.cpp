@@ -5,6 +5,10 @@
 #include <doctest/doctest.h>
 
 #include "GlobalConfig.h"
+#include "hdtPerf.h"
+
+#include <algorithm>
+#include <cmath>
 
 using hdt::GlobalConfig;
 using hdt::parseConfigJson;
@@ -168,3 +172,39 @@ TEST_CASE("cullNonActorSkeletons defaults to 0, round-trips, and is clamped to [
 	CHECK(parseConfigJson(R"({ "smp": { "cullNonActorSkeletons": -1 } })").cullNonActorSkeletons == 0);
 }
 
+TEST_CASE("perf section: stock defaults, round-trip, clamps")
+{
+	const GlobalConfig def;
+	CHECK(def.windRayIntervalFrames == 1);
+	CHECK(def.reservedThreads == 0);
+	CHECK(def.farLodDistance == doctest::Approx(0.0f));
+	CHECK_FALSE(def.farLodSkipCollisions);
+	CHECK(def.farLodIterations == 0);
+	CHECK_FALSE(def.fastWindMath);
+	CHECK_FALSE(def.cacheActiveState);
+
+	GlobalConfig c;
+	c.windRayIntervalFrames = 8;
+	c.reservedThreads = 2;
+	c.farLodDistance = 2500.0f;
+	c.farLodSkipCollisions = true;
+	c.farLodIterations = 4;
+	c.fastWindMath = true;
+	c.cacheActiveState = true;
+	CHECK(parseConfigJson(serializeConfigJson(c)) == c);
+
+	const auto k = parseConfigJson(R"({ "perf": { "windRayIntervalFrames": 0, "reservedThreads": 99,
+		"farLodDistance": -5.0, "farLodIterations": 500 } })");
+	CHECK(k.windRayIntervalFrames == 1);
+	CHECK(k.reservedThreads == 64);
+	CHECK(k.farLodDistance == doctest::Approx(0.0f));
+	CHECK(k.farLodIterations == 128);
+}
+
+TEST_CASE("fastSin stays within 0.0015 of std::sin")
+{
+	float worst = 0.0f;
+	for (float x = -60.0f; x <= 60.0f; x += 0.001f)
+		worst = std::max(worst, std::abs(hdt::fastSin(x) - std::sin(x)));
+	CHECK(worst < 0.0015f);
+}
