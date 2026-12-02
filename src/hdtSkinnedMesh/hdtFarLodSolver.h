@@ -20,7 +20,8 @@ namespace hdt
 			btDispatcher* dispatcher) override
 		{
 			const int farIterations = g_perf.farLodDistance > 0.0f ? g_perf.farLodIterations : 0;  // tags go stale when off
-			const bool allFar = farIterations > 0 && numBodies > 0 &&
+			// Only ever fewer passes than near islands get: a larger value would make far actors cost more.
+			const bool allFar = farIterations > 0 && farIterations < info.m_numIterations && numBodies > 0 &&
 			                    std::all_of(bodies, bodies + numBodies, [](const btCollisionObject* b) { return b->getUserIndex2() == kFarLodTag; });
 			if (!allFar)
 				return btConstraintSolverPoolMt::solveGroup(bodies, numBodies, manifolds, numManifolds, constraints, numConstraints, info, debugDrawer, dispatcher);
