@@ -33,7 +33,7 @@ namespace hdt
 			return false;
 
 		// Perf fork: a far-LOD body skips body-vs-body collision; world-collider pairs are kept.
-		if (g_perf.farLodSkipCollisions && !shape0->m_isWorldCollider && !shape1->m_isWorldCollider &&
+		if (g_perf.farLodSkipCollisions && g_perf.farLodDistance > 0.0f && !shape0->m_isWorldCollider && !shape1->m_isWorldCollider &&
 			(shape0->getUserIndex2() == kFarLodTag || shape1->getUserIndex2() == kFarLodTag))
 			return false;
 

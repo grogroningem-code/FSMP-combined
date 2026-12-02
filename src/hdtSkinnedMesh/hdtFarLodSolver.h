@@ -19,7 +19,7 @@ namespace hdt
 			btTypedConstraint** constraints, int numConstraints, const btContactSolverInfo& info, btIDebugDraw* debugDrawer,
 			btDispatcher* dispatcher) override
 		{
-			const int farIterations = g_perf.farLodIterations;
+			const int farIterations = g_perf.farLodDistance > 0.0f ? g_perf.farLodIterations : 0;  // tags go stale when off
 			const bool allFar = farIterations > 0 && numBodies > 0 &&
 			                    std::all_of(bodies, bodies + numBodies, [](const btCollisionObject* b) { return b->getUserIndex2() == kFarLodTag; });
 			if (!allFar)

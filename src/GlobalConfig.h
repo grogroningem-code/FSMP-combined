@@ -4,6 +4,8 @@
 #include <string_view>
 #include <vector>
 
+#include "hdtPerf.h"
+
 namespace hdt
 {
 	// GlobalConfig is the in-memory, game-free representation of FSMP's global tunables --- everything the
@@ -66,13 +68,7 @@ namespace hdt
 		float distanceForMaxWind = 3000.0f;
 
 		// --- <perf> --- (fork-local CPU savers; every default keeps stock behavior; see hdtPerf.h)
-		int windRayIntervalFrames = 1;      // re-cast each actor's wind-shelter ray every N frames
-		int reservedThreads = 0;            // hardware threads kept free of physics workers (startup only)
-		float farLodDistance = 0.0f;        // skeletons farther than this from the camera are "far" (0 = off)
-		bool farLodSkipCollisions = false;  // far bodies skip body-vs-body collision (world colliders kept)
-		int farLodIterations = 0;           // solver iterations for islands of far bones only (0 = as near)
-		bool fastWindMath = false;          // polynomial sine in the wind formula instead of std::sin
-		bool cacheActiveState = false;      // redo tag/priority disabling only when systems are added/removed
+		PerfSettings perf;
 
 		// --- <validation> ---
 		std::string modsDir;

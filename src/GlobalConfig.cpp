@@ -139,13 +139,15 @@ namespace hdt
 		c.distanceForMaxWind = clampv(read(wind, "distanceForMaxWind", c.distanceForMaxWind), 0.0f, 10000.0f);
 
 		// --- perf ---
-		c.windRayIntervalFrames = clampv(read(perf, "windRayIntervalFrames", c.windRayIntervalFrames), 1, 60);
-		c.reservedThreads = clampv(read(perf, "reservedThreads", c.reservedThreads), 0, 64);
-		c.farLodDistance = clampv(read(perf, "farLodDistance", c.farLodDistance), 0.0f, 100000.0f);
-		c.farLodSkipCollisions = read(perf, "farLodSkipCollisions", c.farLodSkipCollisions);
-		c.farLodIterations = clampv(read(perf, "farLodIterations", c.farLodIterations), 0, 128);
-		c.fastWindMath = read(perf, "fastWindMath", c.fastWindMath);
-		c.cacheActiveState = read(perf, "cacheActiveState", c.cacheActiveState);
+		c.perf.windRayIntervalFrames = clampv(read(perf, "windRayIntervalFrames", c.perf.windRayIntervalFrames), 1, 60);
+		c.perf.reservedThreads = clampv(read(perf, "reservedThreads", c.perf.reservedThreads), 0, 64);
+		c.perf.farLodDistance = clampv(read(perf, "farLodDistance", c.perf.farLodDistance), 0.0f, 100000.0f);
+		c.perf.farLodSkipCollisions = read(perf, "farLodSkipCollisions", c.perf.farLodSkipCollisions);
+		c.perf.farLodIterations = clampv(read(perf, "farLodIterations", c.perf.farLodIterations), 0, 128);
+		if (c.perf.farLodIterations > 0 && c.perf.farLodIterations < 4)
+			c.perf.farLodIterations = 4;  // same floor as solver.numIterations; 0 = off
+		c.perf.fastWindMath = read(perf, "fastWindMath", c.perf.fastWindMath);
+		c.perf.cacheActiveState = read(perf, "cacheActiveState", c.perf.cacheActiveState);
 
 		// --- validation ---
 		c.modsDir = read(validation, "mods-dir", c.modsDir);
@@ -262,19 +264,19 @@ namespace hdt
 		w.Key("perf");
 		w.StartObject();
 		w.Key("windRayIntervalFrames");
-		w.Int(c.windRayIntervalFrames);
+		w.Int(c.perf.windRayIntervalFrames);
 		w.Key("reservedThreads");
-		w.Int(c.reservedThreads);
+		w.Int(c.perf.reservedThreads);
 		w.Key("farLodDistance");
-		w.Double(c.farLodDistance);
+		w.Double(c.perf.farLodDistance);
 		w.Key("farLodSkipCollisions");
-		w.Bool(c.farLodSkipCollisions);
+		w.Bool(c.perf.farLodSkipCollisions);
 		w.Key("farLodIterations");
-		w.Int(c.farLodIterations);
+		w.Int(c.perf.farLodIterations);
 		w.Key("fastWindMath");
-		w.Bool(c.fastWindMath);
+		w.Bool(c.perf.fastWindMath);
 		w.Key("cacheActiveState");
-		w.Bool(c.cacheActiveState);
+		w.Bool(c.perf.cacheActiveState);
 		w.EndObject();
 
 		w.Key("validation");

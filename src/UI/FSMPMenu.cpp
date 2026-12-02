@@ -1181,9 +1181,8 @@ namespace
 		g_presetsScanned = true;
 	}
 
-	// Compare only the physics fields: presets do not own mods-dir, the node-backup list, or the UI settings
-	// (locale, font scales), so neutralise those on both sides before comparing (otherwise a user's mods-dir
-	// or language would stop any preset from ever highlighting).
+	// Compare only physics fields: presets do not own mods-dir, node backups, UI settings or perf keys, so
+	// neutralise those on both sides (else e.g. a user's language would stop any preset from highlighting).
 	GlobalConfig physicsOnly(GlobalConfig c)
 	{
 		const GlobalConfig def;
@@ -1192,6 +1191,7 @@ namespace
 		c.locale.clear();
 		c.outputFontScale = def.outputFontScale;
 		c.overlayFontScale = def.overlayFontScale;
+		c.perf = def.perf;
 		return c;
 	}
 
@@ -1543,8 +1543,7 @@ namespace
 			// The preset name is a file name (not translated); only the "(loaded)" marker is localized.
 			std::string label = active ? (preset.name + "  " + tr("(loaded)")) : preset.name;
 			if (ImGuiMCP::Button(label.c_str()) && !active) {
-				// Apply the preset's physics fields, but keep the user's mods-dir, node backups, and UI
-				// settings (language, font scales).
+				// Apply the preset's physics; keep the user's mods-dir, node backups, UI settings, perf keys.
 				GlobalConfig next = preset.cfg;
 				const GlobalConfig cur = hdt::readConfig();
 				next.modsDir = cur.modsDir;
@@ -1552,6 +1551,7 @@ namespace
 				next.locale = cur.locale;
 				next.outputFontScale = cur.outputFontScale;
 				next.overlayFontScale = cur.overlayFontScale;
+				next.perf = cur.perf;
 				hdt::applyConfig(next);
 				commitReset();
 			}

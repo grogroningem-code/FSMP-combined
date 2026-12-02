@@ -18,6 +18,8 @@ namespace hdt
 		int farLodIterations = 0;
 		bool fastWindMath = false;
 		bool cacheActiveState = false;
+
+		bool operator==(const PerfSettings&) const = default;
 	};
 
 	// Written by applyConfig on the game thread; read there and by physics workers (plain values, as the
@@ -32,8 +34,9 @@ namespace hdt
 	// (userIndex3 is taken by the seated-hug freeze; Bullet leaves index 2 to the application).
 	inline constexpr int kFarLodTag = 0x0FA4;
 
-	// Caps physics worker threads at (hardware threads - reserved) for the life of the process. Only the
-	// first call with reserved > 0 takes effect; later changes need a game restart.
+	// Caps TBB parallelism (game thread included) at max(2, hardware threads - reserved), so physics leaves
+	// about reserved + 1 threads to the game. The first call with reserved > 0 takes effect at once (startup or
+	// smp reset); later changes need a game restart. Also caps FSMP's parallel XML builds at load.
 	void applyThreadReservation(int reserved);
 
 	// Called once per ActorManager frame pass: advances the wind-ray frame counter and prunes old cache rows.

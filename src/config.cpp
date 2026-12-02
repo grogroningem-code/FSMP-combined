@@ -90,9 +90,8 @@ namespace hdt
 		w->m_distanceForNoWind = c.distanceForNoWind;
 		w->m_distanceForMaxWind = c.distanceForMaxWind;
 
-		g_perf = { c.windRayIntervalFrames, c.reservedThreads, c.farLodDistance, c.farLodSkipCollisions,
-			c.farLodIterations, c.fastWindMath, c.cacheActiveState };
-		applyThreadReservation(c.reservedThreads);
+		g_perf = c.perf;
+		applyThreadReservation(c.perf.reservedThreads);
 
 		g_validationConfig.modsDir = c.modsDir;
 
@@ -151,13 +150,7 @@ namespace hdt
 		c.distanceForNoWind = w->m_distanceForNoWind;
 		c.distanceForMaxWind = w->m_distanceForMaxWind;
 
-		c.windRayIntervalFrames = g_perf.windRayIntervalFrames;
-		c.reservedThreads = g_perf.reservedThreads;
-		c.farLodDistance = g_perf.farLodDistance;
-		c.farLodSkipCollisions = g_perf.farLodSkipCollisions;
-		c.farLodIterations = g_perf.farLodIterations;
-		c.fastWindMath = g_perf.fastWindMath;
-		c.cacheActiveState = g_perf.cacheActiveState;
+		c.perf = g_perf;
 
 		c.modsDir = g_validationConfig.modsDir;
 		c.locale = g_locale;

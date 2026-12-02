@@ -175,30 +175,34 @@ TEST_CASE("cullNonActorSkeletons defaults to 0, round-trips, and is clamped to [
 TEST_CASE("perf section: stock defaults, round-trip, clamps")
 {
 	const GlobalConfig def;
-	CHECK(def.windRayIntervalFrames == 1);
-	CHECK(def.reservedThreads == 0);
-	CHECK(def.farLodDistance == doctest::Approx(0.0f));
-	CHECK_FALSE(def.farLodSkipCollisions);
-	CHECK(def.farLodIterations == 0);
-	CHECK_FALSE(def.fastWindMath);
-	CHECK_FALSE(def.cacheActiveState);
+	CHECK(def.perf.windRayIntervalFrames == 1);
+	CHECK(def.perf.reservedThreads == 0);
+	CHECK(def.perf.farLodDistance == doctest::Approx(0.0f));
+	CHECK_FALSE(def.perf.farLodSkipCollisions);
+	CHECK(def.perf.farLodIterations == 0);
+	CHECK_FALSE(def.perf.fastWindMath);
+	CHECK_FALSE(def.perf.cacheActiveState);
 
 	GlobalConfig c;
-	c.windRayIntervalFrames = 8;
-	c.reservedThreads = 2;
-	c.farLodDistance = 2500.0f;
-	c.farLodSkipCollisions = true;
-	c.farLodIterations = 4;
-	c.fastWindMath = true;
-	c.cacheActiveState = true;
+	c.perf.windRayIntervalFrames = 8;
+	c.perf.reservedThreads = 2;
+	c.perf.farLodDistance = 2500.0f;
+	c.perf.farLodSkipCollisions = true;
+	c.perf.farLodIterations = 4;
+	c.perf.fastWindMath = true;
+	c.perf.cacheActiveState = true;
 	CHECK(parseConfigJson(serializeConfigJson(c)) == c);
 
 	const auto k = parseConfigJson(R"({ "perf": { "windRayIntervalFrames": 0, "reservedThreads": 99,
 		"farLodDistance": -5.0, "farLodIterations": 500 } })");
-	CHECK(k.windRayIntervalFrames == 1);
-	CHECK(k.reservedThreads == 64);
-	CHECK(k.farLodDistance == doctest::Approx(0.0f));
-	CHECK(k.farLodIterations == 128);
+	CHECK(k.perf.windRayIntervalFrames == 1);
+	CHECK(k.perf.reservedThreads == 64);
+	CHECK(k.perf.farLodDistance == doctest::Approx(0.0f));
+	CHECK(k.perf.farLodIterations == 128);
+	CHECK(parseConfigJson(R"({ "perf": { "farLodIterations": 2 } })").perf.farLodIterations == 4);
+
+	// Presets carry no perf section: the menu keeps the live perf keys when applying one (FSMPMenu.cpp).
+	CHECK(parseConfigJson(R"({ "solver": { "numIterations": 8 } })").perf == hdt::PerfSettings{});
 }
 
 TEST_CASE("fastSin stays within 0.0015 of std::sin")
